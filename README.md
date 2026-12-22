@@ -103,6 +103,32 @@ select cron.schedule('bme-send-mail', '*/10 * * * *', $$select net.http_post(
 The database queues messages when a step unlocks, a paper is returned for correction, and 7/3/1/0 days before
 deadlines (then daily while overdue, up to five days).
 
+### 6. Backups
+The Supabase free plan keeps no backups. `.github/workflows/backup.yml` copies the whole database every night at 03:00 Dhaka
+(roles, schema and data, including the activity log), encrypts it and keeps it as a run artifact for 90 days.
+
+**One-time setup:** repo **Settings → Secrets and variables → Actions → Secrets → New repository secret**:
+- `SUPABASE_DB_URL`: Supabase dashboard → **Connect** → *Session pooler* connection string, with `[YOUR-PASSWORD]` replaced by the database password.
+- `BACKUP_PASSPHRASE`: a long password of your choice. Keep it somewhere safe: without it a backup cannot be opened.
+
+Then **Actions → Backup → Run workflow** once to test it. Each run shows a `db-backup-<n>` file at the bottom of its page.
+
+**Restore** (into a new or emptied project; needs `psql` and the Supabase connection string):
+```bash
+gpg -d backup.tgz.gpg > backup.tgz && tar xzf backup.tgz
+psql --single-transaction -v ON_ERROR_STOP=1 -f roles.sql -f schema.sql \
+     -c 'SET session_replication_role = replica' -f data.sql "$SUPABASE_DB_URL"
+```
+The repository is public, so backups are only ever uploaded encrypted. Never commit a dump.
+
+**Database size:** the free plan allows 500 MB per project. Check usage in the SQL Editor:
+```sql
+select pg_size_pretty(pg_database_size(current_database())) as db,
+       pg_size_pretty(pg_total_relation_size('public.audit_log')) as activity_log;
+```
+If the activity log grows large, old entries can keep their summary line while dropping the before/after copies:
+`update public.audit_log set old_row = null, new_row = null where at < now() - interval '12 months';`
+
 
 ### Activity log (0017)
 
